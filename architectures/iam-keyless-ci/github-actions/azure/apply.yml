@@ -1,0 +1,73 @@
+# terraform apply on main, with the deploy managed identity from architectures/iam-keyless-ci/azure.
+# Copy to .github/workflows/apply.yml.
+#
+# Entra ID can only match the token's subject, so on Azure the branch and the workflow file are
+# enforced by GitHub, not by the cloud:
+#   - environment "production": deployment branches = main only (mandatory here), required reviewers
+#     if you want a human gate; only this workflow should reference the environment;
+#   - branch protection on main: pull request + review required, no force pushes.
+# Environment variables of "production" (not secret):
+#   AZURE_APPLY_CLIENT_ID  output apply_client_id
+#   AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, TF_STATE_RESOURCE_GROUP, TF_STATE_ACCOUNT  as in plan.yml
+name: terraform apply
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write # lets the job request a GitHub OIDC token; no client secret exists
+
+concurrency:
+  group: terraform-apply
+  cancel-in-progress: false # never interrupt an apply halfway
+
+env:
+  TF_ROOT: environments/prod
+  TF_IN_AUTOMATION: "true"
+  ARM_USE_OIDC: "true"
+  ARM_CLIENT_ID: ${{ vars.AZURE_APPLY_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    # Declaring the environment changes the token's subject to repo:…:environment:production,
+    # the only subject the apply identity's federated credential trusts.
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # OIDC login for the az CLI; Terraform uses the ARM_* variables above.
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_APPLY_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "~1.17"
+          terraform_wrapper: false
+
+      - name: terraform init
+        working-directory: ${{ env.TF_ROOT }}
+        env:
+          STATE_RESOURCE_GROUP: ${{ vars.TF_STATE_RESOURCE_GROUP }}
+          STATE_ACCOUNT: ${{ vars.TF_STATE_ACCOUNT }}
+        run: >-
+          terraform init -input=false
+          -backend-config="resource_group_name=$STATE_RESOURCE_GROUP"
+          -backend-config="storage_account_name=$STATE_ACCOUNT"
+
+      - name: terraform plan
+        working-directory: ${{ env.TF_ROOT }}
+        run: terraform plan -input=false -lock-timeout=5m -no-color -out=tfplan
+
+      - name: terraform apply
+        working-directory: ${{ env.TF_ROOT }}
+        run: terraform apply -input=false -lock-timeout=5m -no-color tfplan

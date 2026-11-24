@@ -1,0 +1,30 @@
+# DOMAIN=localhost (default) → certificate from Caddy's internal CA (trust it or accept the warning).
+# A public DNS name pointing at this host → Let's Encrypt / ZeroSSL certificate, renewed automatically.
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+		-Server
+	}
+
+	handle /api/* {
+		reverse_proxy api:{$API_PORT}
+	}
+
+	# Keycloak (profile "auth"); returns 502 when the profile is not running.
+	handle /auth/* {
+		reverse_proxy keycloak:8080
+	}
+
+	handle {
+		reverse_proxy spa:8080
+	}
+}

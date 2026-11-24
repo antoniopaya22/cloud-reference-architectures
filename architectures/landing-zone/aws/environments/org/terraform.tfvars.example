@@ -1,0 +1,32 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+management_account_id = "000000000000"
+
+# Empty for the first, targeted apply; then copy from `terraform output account_ids`.
+log_archive_account_id = ""
+security_account_id    = ""
+
+# Every email must be unique across AWS and reach a person (a shared mailbox with +aliases works).
+accounts = {
+  log-archive      = { email = "aws+log-archive@example.com", ou = "security", monthly_budget_usd = 50 }
+  security         = { email = "aws+security@example.com", ou = "security", monthly_budget_usd = 100 }
+  shared-services  = { email = "aws+shared-services@example.com", ou = "infrastructure", monthly_budget_usd = 200 }
+  workload-prod    = { email = "aws+workload-prod@example.com", ou = "prod", monthly_budget_usd = 1000 }
+  workload-nonprod = { email = "aws+workload-nonprod@example.com", ou = "nonprod", monthly_budget_usd = 300 }
+  sandbox          = { email = "aws+sandbox@example.com", ou = "sandbox", monthly_budget_usd = 100 }
+}
+
+# Group display names as they appear in IAM Identity Center (synced from your IdP or created there).
+identity_center_assignments = {
+  platform-admins = { group = "platform-admins", permission_set = "Admin", accounts = ["management", "log-archive", "security", "shared-services"] }
+  engineers-prod  = { group = "engineers", permission_set = "ReadOnly", accounts = ["workload-prod"] }
+  engineers-dev   = { group = "engineers", permission_set = "PowerUser", accounts = ["workload-nonprod", "sandbox"] }
+  security-audit  = { group = "security", permission_set = "ReadOnly", accounts = ["log-archive", "security", "workload-prod"] }
+  finance         = { group = "finance", permission_set = "Billing", accounts = ["management"] }
+}
+
+budget_alert_emails = ["cloud-costs@example.com"]
+
+# region          = "eu-west-1"
+# allowed_regions = ["eu-west-1", "eu-central-1"]
+# project         = "acme"
+# repository      = "github.com/acme/landing-zone"

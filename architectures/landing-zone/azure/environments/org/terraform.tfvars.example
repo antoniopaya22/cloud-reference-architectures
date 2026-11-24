@@ -1,0 +1,30 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+subscription_id = "00000000-0000-0000-0000-000000000000" # the management subscription
+
+# Existing subscriptions are moved into the hierarchy; entries without subscription_id are created
+# through an alias and need billing_scope_id.
+subscriptions = {
+  management   = { subscription_id = "00000000-0000-0000-0000-000000000000", management_group = "management", monthly_budget = 200 }
+  connectivity = { subscription_id = "11111111-1111-1111-1111-111111111111", management_group = "connectivity", monthly_budget = 500 }
+  corp-prod    = { subscription_id = "22222222-2222-2222-2222-222222222222", management_group = "corp", monthly_budget = 1000 }
+  online-prod  = { subscription_id = "33333333-3333-3333-3333-333333333333", management_group = "online", monthly_budget = 1000 }
+  # sandbox-1  = { management_group = "sandbox", monthly_budget = 100, workload = "DevTest" }
+}
+
+# billing_scope_id = "/providers/Microsoft.Billing/billingAccounts/REPLACE/enrollmentAccounts/REPLACE"
+
+# Object IDs of Entra ID groups.
+group_role_assignments = {
+  platform-owners = { principal_id = "aaaaaaaa-0000-0000-0000-000000000001", role = "Owner", management_group = "platform" }
+  engineers       = { principal_id = "aaaaaaaa-0000-0000-0000-000000000002", role = "Contributor", management_group = "landingzones" }
+  sandbox-users   = { principal_id = "aaaaaaaa-0000-0000-0000-000000000002", role = "Contributor", management_group = "sandbox" }
+  security-reader = { principal_id = "aaaaaaaa-0000-0000-0000-000000000003", role = "Security Reader", management_group = "root" }
+  everyone-reader = { principal_id = "aaaaaaaa-0000-0000-0000-000000000004", role = "Reader", management_group = "root" }
+}
+
+budget_alert_emails = ["cloud-costs@example.com"]
+
+# location          = "westeurope"
+# allowed_locations = ["westeurope", "northeurope"]
+# project           = "acme"
+# repository        = "github.com/acme/landing-zone"

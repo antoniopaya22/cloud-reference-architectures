@@ -1,0 +1,12 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+aws_account_id = "000000000000"
+# region     = "eu-west-1"
+# project    = "acme"
+# repository = "github.com/acme/web-app"
+# api_image  = "000000000000.dkr.ecr.eu-west-1.amazonaws.com/acme-api:1.0.0"
+
+# Custom domain and end-to-end TLS (recommended for prod):
+# aliases                    = ["app.example.com"]
+# cloudfront_certificate_arn = "arn:aws:acm:us-east-1:000000000000:certificate/REPLACE"
+# alb_certificate_arn        = "arn:aws:acm:eu-west-1:000000000000:certificate/REPLACE"
+# alb_origin_domain_name     = "origin.app.example.com"

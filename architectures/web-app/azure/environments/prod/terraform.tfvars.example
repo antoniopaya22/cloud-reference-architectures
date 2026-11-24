@@ -1,0 +1,9 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+subscription_id = "00000000-0000-0000-0000-000000000000"
+# Your public IP (or the CI runner's egress range) so Terraform can write the Key Vault secret
+# and CI can upload the SPA build through the firewalls.
+deployer_ip_ranges = ["203.0.113.10"]
+# location   = "westeurope"
+# project    = "acme"
+# repository = "github.com/acme/web-app"
+# api_image  = "acmeregistry.azurecr.io/api:1.0.0"

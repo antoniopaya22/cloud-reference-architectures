@@ -1,0 +1,28 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+# real variable files stay local; commit only *.tfvars.example
+*.tfvars
+!*.tfvars.example
+# build output
+dist/
+*.zip
+__pycache__/
+.venv/
+node_modules/
+.env
+!.env.example
+# editors and local agent settings
+.idea/
+.vscode/
+.DS_Store
+.claude/settings.local.json
+.build/
+**/stack/.terraform.lock.hcl

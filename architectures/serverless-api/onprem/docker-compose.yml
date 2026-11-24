@@ -1,0 +1,53 @@
+# Same API on one host: docker compose up --build, then http://localhost:8080/items
+# The database password comes from .env (git-ignored); copy .env.example and set it.
+name: serverless-api
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: items
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d items"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [backend]
+    restart: unless-stopped
+
+  api:
+    build: ./app
+    image: items-api:local
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: items
+      PGUSER: app
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      PGSSLMODE: disable # private compose network; the Kubernetes manifests use verify-full
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 256M
+    networks: [backend]
+    restart: unless-stopped
+
+networks:
+  backend: {}
+
+volumes:
+  db-data: {}

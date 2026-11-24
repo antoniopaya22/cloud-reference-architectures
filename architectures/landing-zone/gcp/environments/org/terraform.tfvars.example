@@ -1,0 +1,30 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+gcp_project_id       = "acme-seed-000000"
+org_id               = "000000000000"
+billing_account      = "000000-000000-000000"
+allowed_customer_ids = ["C00000000"]
+
+# Project IDs default to <project>-<key> and are global: set project_id when the name is taken.
+projects = {
+  logging      = { folder = "common", monthly_budget = 50 }
+  network-hub  = { folder = "common", monthly_budget = 200, services = ["compute.googleapis.com"] }
+  app-prod     = { folder = "production", monthly_budget = 1000, services = ["run.googleapis.com"] }
+  app-nonprod  = { folder = "non-production", monthly_budget = 300, services = ["run.googleapis.com"] }
+  sandbox-team = { folder = "sandbox", monthly_budget = 100, project_id = "acme-sandbox-team-01" }
+}
+
+folder_iam = {
+  platform-admins = { group = "platform-admins@example.com", folder = "common", roles = ["roles/resourcemanager.folderAdmin", "roles/owner"] }
+  engineers-prod  = { group = "engineers@example.com", folder = "production", roles = ["roles/viewer"] }
+  engineers-dev   = { group = "engineers@example.com", folder = "non-production", roles = ["roles/editor"] }
+  sandbox         = { group = "engineers@example.com", folder = "sandbox", roles = ["roles/owner"] }
+  security        = { group = "security@example.com", folder = "production", roles = ["roles/iam.securityReviewer", "roles/logging.viewer"] }
+}
+
+budget_alert_emails = ["cloud-costs@example.com"]
+
+# region            = "europe-west1"
+# allowed_locations = ["in:eu-locations"]
+# budget_currency   = "EUR"
+# project           = "acme"
+# repository_label  = "github-com-acme-landing-zone"

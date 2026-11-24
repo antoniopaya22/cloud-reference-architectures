@@ -1,0 +1,49 @@
+# PostgreSQL managed by CloudNativePG: one primary, streaming replicas, automatic failover.
+# CNPG creates the secrets the API uses:
+#   items-db-app  username, password, host, port, dbname, uri   (owner of the "items" database only)
+#   items-db-ca   ca.crt (+ ca.key)                             (the API mounts ca.crt only)
+# The password is generated in the cluster and never written to this repository.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: items-db
+  labels:
+    app.kubernetes.io/name: items-db
+    app.kubernetes.io/part-of: serverless-api
+spec:
+  instances: 3 # 1 for a lab cluster; 3 spreads primary and replicas across nodes
+  primaryUpdateStrategy: unsupervised
+  enableSuperuserAccess: false
+
+  bootstrap:
+    initdb:
+      database: items
+      owner: app
+      # Bring your own password instead of the generated one (see secret.example.yaml):
+      # secret:
+      #   name: items-db-app-credentials
+
+  postgresql:
+    parameters:
+      # max-scale (10) x pool size per pod (5) = 50 connections at most from the API.
+      max_connections: "100"
+      log_min_duration_statement: "500ms"
+      ssl_min_protocol_version: TLSv1.3
+
+  storage:
+    size: 5Gi
+    # storageClass: encrypted-ssd   # pick a class that encrypts at rest (see README)
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+
+  affinity:
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
+
+  # Backups and point-in-time recovery: add the Barman Cloud plugin and an object store
+  # (S3-compatible, e.g. MinIO) before real data, see README.

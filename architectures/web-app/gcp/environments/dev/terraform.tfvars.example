@@ -1,0 +1,7 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+gcp_project_id = "acme-web-dev-000000"
+# region             = "europe-west1"
+# project            = "acme"
+# repository         = "github-com-acme-web-app"
+# domain             = "dev.app.example.com"   # empty: plain HTTP on the load balancer IP
+# db_admin_iam_users = ["dba@example.com"]

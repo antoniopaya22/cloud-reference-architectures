@@ -1,0 +1,74 @@
+# terraform plan on pull requests, with the read-only managed identity from
+# architectures/iam-keyless-ci/azure. Copy to .github/workflows/plan.yml.
+#
+# Repository variables (none of them is secret):
+#   AZURE_TENANT_ID           output tenant_id
+#   AZURE_SUBSCRIPTION_ID     subscription the stacks deploy into
+#   AZURE_PLAN_CLIENT_ID      output plan_client_id
+#   TF_STATE_RESOURCE_GROUP   output state_resource_group_name
+#   TF_STATE_ACCOUNT          output state_storage_account_name
+name: terraform plan
+
+on:
+  # Never pull_request_target: it runs with the base repository's permissions on untrusted code.
+  # Pull requests from forks get no OIDC token, so they cannot use the identity at all.
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write # lets the job request a GitHub OIDC token; no client secret exists
+
+concurrency:
+  group: plan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  TF_ROOT: environments/prod # the root this workflow plans (one job per root if you have several)
+  TF_IN_AUTOMATION: "true"
+  # Terraform (provider and azurerm backend) does its own OIDC exchange with these, and asks GitHub
+  # for a fresh token whenever it needs one, so long plans do not outlive the login.
+  ARM_USE_OIDC: "true"
+  ARM_CLIENT_ID: ${{ vars.AZURE_PLAN_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  # Reader cannot register resource providers; register them once with an admin account instead.
+  ARM_RESOURCE_PROVIDER_REGISTRATIONS: none
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # OIDC login for the az CLI (handy for scripts; Terraform uses the ARM_* variables above).
+      # Entra ID matches the token's sub exactly against the identity's federated credential:
+      # repo:<owner>@<id>/<repo>@<id>:pull_request. Nothing else is accepted.
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_PLAN_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "~1.17"
+          terraform_wrapper: false
+
+      - name: terraform init
+        working-directory: ${{ env.TF_ROOT }}
+        env:
+          STATE_RESOURCE_GROUP: ${{ vars.TF_STATE_RESOURCE_GROUP }}
+          STATE_ACCOUNT: ${{ vars.TF_STATE_ACCOUNT }}
+        run: >-
+          terraform init -input=false
+          -backend-config="resource_group_name=$STATE_RESOURCE_GROUP"
+          -backend-config="storage_account_name=$STATE_ACCOUNT"
+
+      # -lock=false: the azurerm backend locks with a blob lease, which is a write. The plan identity
+      # only has Storage Blob Data Reader, so it reads state without locking it.
+      - name: terraform plan
+        working-directory: ${{ env.TF_ROOT }}
+        run: terraform plan -input=false -lock=false -no-color

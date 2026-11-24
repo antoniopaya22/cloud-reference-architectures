@@ -1,0 +1,8 @@
+# Accepted findings are skipped inline next to the resource, with the reason.
+framework:
+  - terraform
+compact: true
+quiet: true
+skip-path:
+  - .terraform
+download-external-modules: false

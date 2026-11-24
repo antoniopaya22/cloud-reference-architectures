@@ -1,0 +1,20 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+gcp_project_id       = "acme-ci-bootstrap"
+github_owner         = "acme"
+github_repository    = "infra"
+github_owner_id      = "0000000"   # gh api orgs/acme --jq .id
+github_repository_id = "000000000" # gh api repos/acme/infra --jq .id
+
+# Where application stacks deploy; keep the bootstrap project out of this list.
+workload_project_ids = ["acme-dev-000000", "acme-prod-000000"]
+
+# editor cannot set IAM policies; add the admin roles your stacks need (e.g. roles/secretmanager.admin
+# to bind a secret to a runtime service account, roles/iam.serviceAccountAdmin to create them).
+# apply_roles = ["roles/editor", "roles/iam.serviceAccountAdmin", "roles/secretmanager.admin"]
+
+# region             = "europe-west1"
+# project            = "acme"
+# repository         = "github-com-acme-infra"
+# enable_deny_policy = true   # needs roles/iam.denyAdmin on the organisation
+# state_location     = "EU"
+# kms_key_name       = "projects/acme-kms/locations/eu/keyRings/state/cryptoKeys/tfstate"

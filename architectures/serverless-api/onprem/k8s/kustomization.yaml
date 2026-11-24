@@ -1,0 +1,11 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: items
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - networkpolicy.yaml
+  - knative-service.yaml
+images:
+  - name: registry.example.com/acme/items-api
+    newTag: "0.1.0"

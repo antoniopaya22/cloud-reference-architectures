@@ -1,0 +1,16 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+aws_account_id       = "000000000000"
+github_owner         = "acme"
+github_repository    = "infra"
+github_owner_id      = "0000000"   # gh api orgs/acme --jq .id
+github_repository_id = "000000000" # gh api repos/acme/infra --jq .id
+
+# What apply may do, before the boundary removes CI identities, state protection and static keys.
+# Start broad and narrow it once you know which services your stacks use.
+apply_policy_arns = ["arn:aws:iam::aws:policy/AdministratorAccess"]
+
+# region               = "eu-west-1"
+# project              = "acme"
+# repository           = "github.com/acme/infra"
+# create_oidc_provider = false   # the account already has the GitHub provider
+# object_lock_enabled  = true

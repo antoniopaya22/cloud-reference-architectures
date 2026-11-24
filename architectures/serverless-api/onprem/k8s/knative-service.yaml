@@ -1,0 +1,95 @@
+# Identity of the API pods: no Kubernetes API access, no token mounted.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: items-api
+  labels:
+    app.kubernetes.io/name: items-api
+automountServiceAccountToken: false
+---
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: items-api
+  labels:
+    app.kubernetes.io/name: items-api
+    app.kubernetes.io/part-of: serverless-api
+spec:
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: items-api
+      annotations:
+        autoscaling.knative.dev/class: kpa.autoscaling.knative.dev
+        autoscaling.knative.dev/metric: concurrency
+        autoscaling.knative.dev/target: "10"
+        # Scale to zero when idle; never more than max-scale pods. max-scale x containerConcurrency
+        # is the hard ceiling on concurrent requests: it protects PostgreSQL's connection budget.
+        autoscaling.knative.dev/min-scale: "0"
+        autoscaling.knative.dev/max-scale: "10"
+        autoscaling.knative.dev/scale-to-zero-pod-retention-period: "1m"
+    spec:
+      serviceAccountName: items-api
+      containerConcurrency: 20
+      timeoutSeconds: 10
+      containers:
+        - name: api
+          image: registry.example.com/acme/items-api:0.1.0
+          ports:
+            - name: http1
+              containerPort: 8080
+          env:
+            - name: PGHOST
+              valueFrom:
+                secretKeyRef: { name: items-db-app, key: host }
+            - name: PGPORT
+              valueFrom:
+                secretKeyRef: { name: items-db-app, key: port }
+            - name: PGDATABASE
+              valueFrom:
+                secretKeyRef: { name: items-db-app, key: dbname }
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef: { name: items-db-app, key: username }
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: { name: items-db-app, key: password }
+            - name: PGSSLMODE
+              value: verify-full
+            - name: PGSSLROOTCERT
+              value: /etc/items-db-ca/ca.crt
+            # Send traces to your collector (Jaeger, Tempo, an OpenTelemetry Collector …):
+            # - name: OTEL_TRACES_EXPORTER
+            #   value: otlp
+            # - name: OTEL_EXPORTER_OTLP_ENDPOINT
+            #   value: http://otel-collector.observability.svc:4318
+          volumeMounts:
+            - name: db-ca
+              mountPath: /etc/items-db-ca
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 256Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+      volumes:
+        - name: db-ca
+          secret:
+            secretName: items-db-ca
+            items:
+              - key: ca.crt # never project the CA private key
+                path: ca.crt

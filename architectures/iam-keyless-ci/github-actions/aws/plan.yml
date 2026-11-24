@@ -1,0 +1,62 @@
+# terraform plan on pull requests, with the read-only role from architectures/iam-keyless-ci/aws.
+# Copy to .github/workflows/plan.yml: the role trusts this exact path (job_workflow_ref).
+#
+# Repository variables (Settings > Secrets and variables > Actions > Variables; none of them is secret):
+#   AWS_PLAN_ROLE_ARN  output plan_role_arn
+#   AWS_ACCOUNT_ID     the account the role lives in
+#   AWS_REGION         region of the state bucket
+#   TF_STATE_BUCKET    output state_bucket
+name: terraform plan
+
+on:
+  # Never pull_request_target: it runs with the base repository's permissions on untrusted code.
+  # Pull requests from forks get no OIDC token, so they cannot assume the role at all.
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write # lets the job request a GitHub OIDC token; no AWS key is stored anywhere
+
+concurrency:
+  group: plan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  TF_ROOT: environments/prod # the root this workflow plans (one job per root if you have several)
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # OIDC login: exchanges the job's GitHub token (sub = repo:<owner>@<id>/<repo>@<id>:pull_request,
+      # job_workflow_ref = <owner>/<repo>/.github/workflows/plan.yml@refs/pull/<n>/merge) for
+      # temporary credentials of the plan role. Any other event, branch or file is refused by AWS.
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          role-session-name: plan-${{ github.run_id }}
+          aws-region: ${{ vars.AWS_REGION }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "~1.17"
+          terraform_wrapper: false
+
+      - name: terraform init
+        working-directory: ${{ env.TF_ROOT }}
+        env:
+          STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+        run: terraform init -input=false -backend-config="bucket=$STATE_BUCKET"
+
+      # The plan role may write only *.tflock objects, so the plan takes the state lock but
+      # cannot change state.
+      - name: terraform plan
+        working-directory: ${{ env.TF_ROOT }}
+        run: terraform plan -input=false -lock-timeout=5m -no-color
