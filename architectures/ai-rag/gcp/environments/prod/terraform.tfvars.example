@@ -1,0 +1,9 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+gcp_project_id     = "acme-ai-rag-REPLACE"
+invoker_members    = ["serviceAccount:chat-frontend@acme-ai-rag-REPLACE.iam.gserviceaccount.com"]
+db_admin_iam_users = ["admin@example.com"]
+# region      = "europe-west1"
+# project     = "acme"
+# repository  = "github-com-acme-ai-rag"
+# chat_model  = "gemini-2.5-flash"
+# log_prompts = false

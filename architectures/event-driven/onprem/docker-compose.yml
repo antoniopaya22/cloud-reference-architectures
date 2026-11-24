@@ -1,0 +1,356 @@
+# Event-driven case on a single host: orders → PostgreSQL (order + outbox, one transaction) → relay → Kafka (KRaft)
+# → three consumer groups (billing, notifications, analytics), each with its own DLQ topic, and a DLQ alarm.
+# Secrets are files under ./secrets (git-ignored); run secrets/generate.sh first.
+#   cp .env.example .env && ./secrets/generate.sh && docker compose up -d --build --wait
+#   docker compose --profile ui up -d       # Kafka UI (read-only) on 127.0.0.1:${KAFKA_UI_PORT}
+#   docker compose --profile mail up -d     # Mailpit catches the notification emails on 127.0.0.1:8025
+name: ${PROJECT:-acme}-event-driven
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: local
+    options:
+      max-size: 10m
+      max-file: "5"
+
+# Every Python component: same image, read-only root filesystem, heartbeat-based healthcheck.
+x-app: &app
+  <<: *hardening
+  build: ./app
+  image: ${PROJECT:-acme}-event-driven-app:local
+  pull_policy: build
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop: [ALL]
+  healthcheck:
+    # the main loop touches /tmp/heartbeat every second; stale for 2 minutes means stuck
+    test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(time.time() - os.path.getmtime('/tmp/heartbeat') > 120)"]
+    interval: 15s
+    timeout: 5s
+    retries: 3
+    start_period: 30s
+  deploy:
+    resources:
+      limits: { cpus: "0.5", memory: 192M }
+
+x-kafka-client: &kafka-client
+  KAFKA_BOOTSTRAP: kafka:9092
+  TOPIC: orders.events
+  LOG_LEVEL: INFO
+
+x-after-kafka: &after-kafka
+  postgres:
+    condition: service_healthy
+  kafka-init:
+    condition: service_completed_successfully
+
+services:
+  # --- producer side -----------------------------------------------------------------------------------------
+
+  orders:
+    <<: *app
+    command: ["python", "orders.py"]
+    ports:
+      - "127.0.0.1:${ORDERS_PORT:-8000}:8000" # put a TLS proxy in front (see web-app/onprem) to expose it
+    environment:
+      DB_USER: orders
+      PORT: "8000"
+    secrets:
+      - { source: orders_db_password, target: db_password }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    networks: [edge, data]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  relay:
+    <<: *app
+    command: ["python", "relay.py"]
+    environment:
+      <<: *kafka-client
+      DB_USER: relay
+      KAFKA_USER: relay
+      RELAY_BATCH: "100"
+      RELAY_POLL_SECONDS: "1"
+    secrets:
+      - { source: relay_db_password, target: db_password }
+      - { source: kafka_relay_password, target: kafka_password }
+    networks: [data, bus]
+    depends_on: *after-kafka
+
+  # --- consumers: one consumer group each, same image ----------------------------------------------------
+
+  billing:
+    <<: *app
+    command: ["python", "consumer.py"]
+    environment:
+      <<: *kafka-client
+      CONSUMER: billing
+      DB_USER: billing
+      KAFKA_USER: billing
+    secrets:
+      - { source: billing_db_password, target: db_password }
+      - { source: kafka_billing_password, target: kafka_password }
+    networks: [data, bus]
+    depends_on: *after-kafka
+
+  notifications:
+    <<: *app
+    command: ["python", "consumer.py"]
+    environment:
+      <<: *kafka-client
+      CONSUMER: notifications
+      DB_USER: notifications
+      KAFKA_USER: notifications
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+      MAIL_FROM: ${MAIL_FROM:-orders@example.com}
+      NOTIFY_TO: ${NOTIFY_TO:-customer@example.com}
+    secrets:
+      - { source: notifications_db_password, target: db_password }
+      - { source: kafka_notifications_password, target: kafka_password }
+    networks: [edge, data, bus] # edge: outbound SMTP to your mail relay
+    depends_on: *after-kafka
+
+  analytics:
+    <<: *app
+    command: ["python", "consumer.py"]
+    environment:
+      <<: *kafka-client
+      CONSUMER: analytics
+      DB_USER: analytics
+      KAFKA_USER: analytics
+    secrets:
+      - { source: analytics_db_password, target: db_password }
+      - { source: kafka_analytics_password, target: kafka_password }
+    networks: [data, bus]
+    depends_on: *after-kafka
+
+  dlq-watch:
+    <<: *app
+    command: ["python", "dlq_watch.py"]
+    environment:
+      <<: *kafka-client
+      KAFKA_USER: dlqwatch
+      CONSUMERS: billing,notifications,analytics
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+    secrets:
+      - { source: kafka_dlqwatch_password, target: kafka_password }
+    networks: [edge, bus] # edge: outbound webhook
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 128M }
+
+  # --- data stores -------------------------------------------------------------------------------------------
+
+  postgres:
+    <<: *hardening
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_DB: postgres
+    secrets:
+      - postgres_password
+      - orders_db_password
+      - relay_db_password
+      - billing_db_password
+      - notifications_db_password
+      - analytics_db_password
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro # runs once, on an empty volume
+    shm_size: 256m
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d app"] # TCP: not ready during initdb
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 1G }
+
+  kafka:
+    <<: *hardening
+    image: apache/kafka:4.3.2
+    environment:
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID:-q1Sh-9_ISia_zwGINzRvyQ}
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller # KRaft, combined mode: no ZooKeeper
+      # Clients and the broker itself use SASL on BROKER; the controller listener is bound to loopback only.
+      KAFKA_LISTENERS: BROKER://:9092,CONTROLLER://127.0.0.1:9093
+      KAFKA_ADVERTISED_LISTENERS: BROKER://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: BROKER:SASL_PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: BROKER
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@127.0.0.1:9093
+      KAFKA_SASL_ENABLED_MECHANISMS: PLAIN
+      KAFKA_SASL_MECHANISM_INTER_BROKER_PROTOCOL: PLAIN
+      KAFKA_OPTS: -Djava.security.auth.login.config=/run/secrets/kafka_jaas
+      # Deny by default; each component gets ACLs on its own topics and group (kafka/init.sh).
+      # ANONYMOUS is the controller connection over loopback inside this container, nothing else can reach it.
+      KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+      KAFKA_SUPER_USERS: User:admin;User:ANONYMOUS
+      KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND: "false"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      # One broker: replication factor 1 everywhere. It tolerates no failure (see README).
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+    secrets:
+      - kafka_jaas
+      - kafka_admin_client
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    cap_drop: [ALL]
+    networks: [bus]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9092 --command-config /run/secrets/kafka_admin_client > /dev/null"]
+      interval: 20s
+      timeout: 15s
+      retries: 5
+      start_period: 40s
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 1G }
+
+  kafka-init:
+    image: apache/kafka:4.3.2
+    restart: "no"
+    command: ["/bin/bash", "/init/init.sh"]
+    environment:
+      EVENTS_PARTITIONS: ${EVENTS_PARTITIONS:-6}
+      EVENTS_RETENTION_DAYS: "7"
+      DLQ_RETENTION_DAYS: "30"
+      KAFKA_HEAP_OPTS: -Xmx256m
+    secrets:
+      - kafka_admin_client
+    volumes:
+      - ./kafka/init.sh:/init/init.sh:ro
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    networks: [bus]
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  # --- optional ----------------------------------------------------------------------------------------------
+
+  kafka-ui:
+    <<: *hardening
+    profiles: [ui]
+    image: kafbat/kafka-ui:v1.5.1
+    # The SASL password comes from a secret file; the wrapper puts it in the process environment at start.
+    command:
+      - /bin/sh
+      - -c
+      - |
+        export KAFKA_CLUSTERS_0_PROPERTIES_SASL_JAAS_CONFIG="org.apache.kafka.common.security.plain.PlainLoginModule required username=\"ui\" password=\"$$(cat /run/secrets/kafka_ui_password)\";"
+        exec java --add-opens java.rmi/javax.rmi.ssl=ALL-UNNAMED $$JAVA_OPTS -jar api.jar
+    ports:
+      - "127.0.0.1:${KAFKA_UI_PORT:-8080}:8080" # local only: reach it through an SSH tunnel
+    environment:
+      KAFKA_CLUSTERS_0_NAME: ${PROJECT:-acme}
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_READONLY: "true"
+      KAFKA_CLUSTERS_0_PROPERTIES_SECURITY_PROTOCOL: SASL_PLAINTEXT
+      KAFKA_CLUSTERS_0_PROPERTIES_SASL_MECHANISM: PLAIN
+      JAVA_OPTS: -Xmx256m
+    secrets:
+      - kafka_ui_password
+    cap_drop: [ALL]
+    networks: [edge, bus]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/actuator/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M }
+
+  mailpit:
+    <<: *hardening
+    profiles: [mail]
+    image: axllent/mailpit:v1.34
+    # Development SMTP catcher. In production point SMTP_HOST at your relay (Postfix or the provider's SMTP).
+    ports:
+      - "127.0.0.1:${MAILPIT_PORT:-8025}:8025" # web UI
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "true"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "true"
+    cap_drop: [ALL]
+    networks: [edge]
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 128M }
+
+networks:
+  edge: {}
+  data:
+    internal: true # PostgreSQL: no route to the internet, no published port
+  bus:
+    internal: true # Kafka: same
+
+volumes:
+  postgres-data: {}
+  kafka-data: {}
+
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password
+  orders_db_password:
+    file: ./secrets/orders_db_password
+  relay_db_password:
+    file: ./secrets/relay_db_password
+  billing_db_password:
+    file: ./secrets/billing_db_password
+  notifications_db_password:
+    file: ./secrets/notifications_db_password
+  analytics_db_password:
+    file: ./secrets/analytics_db_password
+  kafka_relay_password:
+    file: ./secrets/kafka_relay_password
+  kafka_billing_password:
+    file: ./secrets/kafka_billing_password
+  kafka_notifications_password:
+    file: ./secrets/kafka_notifications_password
+  kafka_analytics_password:
+    file: ./secrets/kafka_analytics_password
+  kafka_dlqwatch_password:
+    file: ./secrets/kafka_dlqwatch_password
+  kafka_ui_password:
+    file: ./secrets/kafka_ui_password
+  kafka_jaas:
+    file: ./secrets/kafka_jaas
+  kafka_admin_client:
+    file: ./secrets/kafka_admin_client

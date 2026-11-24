@@ -1,0 +1,11 @@
+# One small image for every component; the compose service picks the script (orders, relay, consumer, dlq_watch).
+FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY *.py ./
+
+USER 10001:10001
+CMD ["python", "orders.py"]

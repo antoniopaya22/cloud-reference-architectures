@@ -1,0 +1,9 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+gcp_project_id = "acme-events-prod-000000"
+# region             = "europe-west1"
+# project            = "acme"
+# repository         = "github-com-acme-event-driven"
+# db_admin_iam_users = ["dba@example.com"]
+# orders_invokers    = ["user:dev@example.com"]
+# email_sender       = "orders@example.com"   # needs a version in the email secret (SendGrid API key)
+# alert_email        = "oncall@example.com"

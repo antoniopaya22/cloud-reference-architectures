@@ -1,0 +1,6 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+aws_account_id = "000000000000"
+# region      = "eu-west-1"
+# project     = "acme"
+# repository  = "github.com/acme/background-jobs"
+# alarm_email = "oncall@example.com"

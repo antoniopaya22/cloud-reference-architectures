@@ -1,0 +1,4 @@
+# supercronic crontab (UTC). The scheduler only enqueues: retries, the DLQ and scaling come from the queue.
+# The job_id is "<type>:<UTC date>", so a repeated run in the same period is a duplicate the worker skips.
+CRON_TZ=UTC
+0 2 * * * python /app/app.py enqueue nightly-report

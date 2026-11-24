@@ -1,0 +1,2 @@
+google-cloud-pubsub>=2.29,<3
+cloud-sql-python-connector[pg8000]>=1.18,<2

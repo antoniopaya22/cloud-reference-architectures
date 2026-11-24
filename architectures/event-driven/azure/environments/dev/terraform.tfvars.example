@@ -1,0 +1,11 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+subscription_id = "00000000-0000-0000-0000-000000000000"
+app_image       = "REPLACE-with-registry.azurecr.io/event-driven:1"
+# container_registry_id    = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/acme-shared/providers/Microsoft.ContainerRegistry/registries/acmeregistry"
+# orders_allowed_ip_ranges = ["203.0.113.10/32"]
+# postgres_admin_group     = { object_id = "00000000-0000-0000-0000-000000000000", display_name = "acme-db-admins" }
+# communication_service    = { id = "/subscriptions/…/providers/Microsoft.Communication/communicationServices/acme-acs", endpoint = "https://acme-acs.europe.communication.azure.com", sender = "DoNotReply@example.com" }
+# alert_email              = "oncall@example.com"
+# location                 = "westeurope"
+# project                  = "acme"
+# repository               = "github.com/acme/event-driven"

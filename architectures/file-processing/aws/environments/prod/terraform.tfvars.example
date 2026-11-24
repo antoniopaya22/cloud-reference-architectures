@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+aws_account_id       = "000000000000"
+jwt_issuer           = "https://auth.example.com/"
+jwt_audience         = ["files-api"]
+cors_allowed_origins = ["https://app.example.com"]
+alarm_email          = "alerts@example.com"
+# jwt_tenant_claim     = "org_id"   # per-organisation prefixes instead of per-user (default: sub)
+# region               = "eu-west-1"
+# project              = "acme"
+# repository           = "github.com/acme/file-processing"

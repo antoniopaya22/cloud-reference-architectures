@@ -1,0 +1,21 @@
+# Single-node Garage. Secrets are Docker secrets; nothing secret lives in this file.
+metadata_dir = "/var/lib/garage/meta"
+data_dir = "/var/lib/garage/data"
+db_engine = "sqlite" # survives unclean shutdowns better than LMDB on a single node
+
+replication_factor = 1 # one host: no redundancy, back up the volumes
+compression_level = 1
+
+rpc_bind_addr = "[::]:3901"
+rpc_public_addr = "127.0.0.1:3901"
+rpc_secret_file = "/run/secrets/garage_rpc_secret"
+
+[s3_api]
+s3_region = "garage"
+api_bind_addr = "[::]:3900"
+# No root_domain: path-style URLs only (https://s3.<domain>/<bucket>/<key>), no wildcard DNS or certificate.
+
+[admin]
+api_bind_addr = "[::]:3903" # reachable only on the internal network; not published, not proxied
+admin_token_file = "/run/secrets/garage_admin_token"
+metrics_token_file = "/run/secrets/garage_metrics_token"

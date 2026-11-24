@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+aws_account_id = "000000000000"
+jwt_issuer     = "https://login.example.com/"
+jwt_audience   = ["rag-assistant"]
+# region                        = "eu-west-1"
+# project                       = "acme"
+# repository                    = "github.com/acme/ai-rag"
+# chat_model_id                 = "anthropic.claude-opus-5-5"
+# chat_inference_profile_prefix = "eu"
+# create_ecr_public_cache_rule  = false   # if another stack in the account already created it

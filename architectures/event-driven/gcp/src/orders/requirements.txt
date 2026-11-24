@@ -1,0 +1,2 @@
+functions-framework>=3.8,<4
+cloud-sql-python-connector[pg8000]>=1.18,<2
