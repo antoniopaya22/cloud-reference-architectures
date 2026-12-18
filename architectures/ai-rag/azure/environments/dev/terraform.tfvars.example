@@ -1,0 +1,9 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+subscription_id = "00000000-0000-0000-0000-000000000000"
+# deployer_ip_ranges    = ["203.0.113.10/32"]
+# container_registry_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/acme-shared/providers/Microsoft.ContainerRegistry/registries/acmeregistry"
+# orchestrator_image    = "acmeregistry.azurecr.io/ai-rag/orchestrator:0.1.0"
+# ingest_image          = "acmeregistry.azurecr.io/ai-rag/ingest:0.1.0"
+# location              = "swedencentral"
+# project               = "acme"
+# repository            = "github.com/acme/ai-rag"

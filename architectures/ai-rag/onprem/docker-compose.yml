@@ -1,0 +1,453 @@
+# RAG on a single host: orchestrator → Ollama (chat, embeddings, Llama Guard) and PostgreSQL + pgvector.
+# Optional profiles: "gpu" (vLLM serves the chat model), "tracing" (Langfuse), "ingest" (the one-shot ingest job).
+#   cp .env.example .env && ./secrets/generate.sh && docker compose up -d --wait
+#   docker compose run --rm ingest                       # index ./docs (each file needs a <file>.acl)
+#   docker compose --profile tracing up -d --wait        # Langfuse at http://127.0.0.1:3000
+name: ${PROJECT:-acme}-ai-rag
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: local
+    options:
+      max-size: 10m
+      max-file: "5"
+
+# Model settings shared by the orchestrator, the ingest job and the model puller.
+x-models: &models
+  CHAT_MODEL: ${CHAT_MODEL:-qwen2.5:0.5b}
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-nomic-embed-text:v1.5}
+  EMBEDDING_DIM: ${EMBEDDING_DIM:-768}
+  GUARD_MODEL: ${GUARD_MODEL-llama-guard3:1b} # set it empty to keep only the rule-based checks
+  LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
+  EMBEDDINGS_BASE_URL: http://ollama:11434/v1
+
+# Langfuse settings shared by web and worker; secrets are loaded by langfuse/with-secrets.sh.
+x-langfuse-env: &langfuse-env
+  NEXTAUTH_URL: http://localhost:${LANGFUSE_PORT:-3000}
+  TELEMETRY_ENABLED: "false"
+  CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+  CLICKHOUSE_URL: http://clickhouse:8123
+  CLICKHOUSE_USER: clickhouse
+  CLICKHOUSE_CLUSTER_ENABLED: "false"
+  REDIS_HOST: valkey
+  REDIS_PORT: "6379"
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://seaweedfs:8333
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+
+services:
+  # --- query path -----------------------------------------------------------
+
+  orchestrator:
+    <<: *hardening
+    build: ./orchestrator
+    image: ${PROJECT:-acme}-rag-orchestrator:local
+    # Loopback only: put an authenticating proxy in front (oauth2-proxy, Pomerium, your ingress) that sets
+    # X-Forwarded-Groups from the identity provider and strips any value the client sent.
+    ports:
+      - "127.0.0.1:${ORCHESTRATOR_PORT:-8080}:8080"
+    environment:
+      <<: *models
+      TOP_K: ${TOP_K:-5}
+      LOG_PROMPTS: ${LOG_PROMPTS:-false}
+      CALLER_GROUPS_HEADER: ${CALLER_GROUPS_HEADER:-X-Forwarded-Groups}
+      PGHOST: postgres
+      PGDATABASE: rag
+      PGUSER: rag_query
+      PGSSLMODE: disable # same host, internal network; enable TLS if PostgreSQL moves to another machine
+      DB_PASSWORD_FILE: /run/secrets/db_query_password
+      OTEL_SERVICE_NAME: rag-orchestrator
+      OTEL_TRACES_EXPORTER: ${OTEL_TRACES_EXPORTER:-none} # "otlp" with the tracing profile
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://langfuse-web:3000/api/public/otel/v1/traces
+      OTEL_EXPORTER_OTLP_HEADERS_FILE: /run/secrets/otlp_headers
+    secrets:
+      - db_query_password
+      - otlp_headers
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    networks: [edge, data, models, telemetry]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      models-init:
+        condition: service_completed_successfully
+      vllm:
+        condition: service_healthy
+        required: false # only with the gpu profile
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(urllib.request.urlopen('http://127.0.0.1:8080/healthz').status != 200)"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M }
+
+  # --- ingestion ------------------------------------------------------------
+
+  ingest:
+    <<: *hardening
+    profiles: [ingest]
+    restart: "no"
+    build: ./ingest
+    image: ${PROJECT:-acme}-rag-ingest:local
+    environment:
+      <<: *models
+      DOCS_DIR: /docs
+      PGHOST: postgres
+      PGDATABASE: rag
+      PGUSER: rag_ingest
+      PGSSLMODE: disable
+      DB_PASSWORD_FILE: /run/secrets/db_ingest_password
+    secrets:
+      - db_ingest_password
+    volumes:
+      - ${DOCS_DIR:-./docs}:/docs:ro # the source-documents store: files plus <file>.acl sidecars
+    read_only: true
+    cap_drop: [ALL]
+    networks: [data, models]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      models-init:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M }
+
+  # --- models ---------------------------------------------------------------
+
+  ollama:
+    <<: *hardening
+    image: ollama/ollama:0.40.18
+    environment:
+      OLLAMA_KEEP_ALIVE: 30m
+      OLLAMA_MAX_LOADED_MODELS: "3" # chat, embeddings and guard stay in memory together
+      OLLAMA_NUM_PARALLEL: "2"
+      OLLAMA_CONTEXT_LENGTH: "8192"
+    volumes:
+      - ollama-models:/root/.ollama
+    cap_drop: [ALL]
+    # "egress" only to download models; with a pre-filled volume (air-gapped host) remove it.
+    networks: [models, egress]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    # With an NVIDIA GPU and the container toolkit, uncomment to run the small models on it:
+    # gpus: all
+    deploy:
+      resources:
+        limits: { cpus: "4.0", memory: 8G }
+
+  models-init:
+    <<: *hardening
+    restart: "no"
+    image: ollama/ollama:0.40.18
+    environment:
+      <<: *models
+      OLLAMA_HOST: http://ollama:11434
+    # Pulls what this host serves from Ollama; the chat model only when it is not served by vLLM.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        models="$$EMBEDDING_MODEL $$GUARD_MODEL"
+        case "$$LLM_BASE_URL" in *//ollama:*) models="$$CHAT_MODEL $$models" ;; esac
+        for m in $$models; do ollama pull "$$m"; done
+    cap_drop: [ALL]
+    networks: [models]
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  vllm:
+    <<: *hardening
+    profiles: [gpu]
+    image: vllm/vllm-openai:v0.34.0
+    # Image entrypoint is "vllm serve"; the served name is what CHAT_MODEL must be set to.
+    command:
+      - ${VLLM_MODEL:-Qwen/Qwen2.5-7B-Instruct-AWQ}
+      - --served-model-name=${VLLM_SERVED_MODEL_NAME:-qwen2.5-7b-instruct}
+      - --max-model-len=${VLLM_MAX_MODEL_LEN:-8192}
+      - --gpu-memory-utilization=0.90
+      - --enable-prefix-caching # the system prompt repeats on every question
+      - --host=0.0.0.0
+      - --port=8000
+    environment:
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    volumes:
+      - hf-cache:/root/.cache/huggingface
+    shm_size: 8g
+    networks: [models, egress]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(urllib.request.urlopen('http://127.0.0.1:8000/health').status != 200)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15m # first start downloads the weights
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  # --- vector store ---------------------------------------------------------
+
+  postgres:
+    <<: *hardening
+    image: pgvector/pgvector:0.8.7-pg17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_DB: postgres
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-768} # read once by initdb; changing the model later means a new column and re-indexing
+    secrets:
+      - postgres_password
+      - db_ingest_password
+      - db_query_password
+      - langfuse_db_password
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro # runs once, on an empty volume
+    shm_size: 256m
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d rag"] # TCP: not ready during initdb
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits: { cpus: "2.0", memory: 2G }
+
+  # --- tracing (profile "tracing"): Langfuse v4 and its dependencies ---------
+
+  langfuse-web:
+    <<: *hardening
+    profiles: [tracing]
+    image: langfuse/langfuse:4.84.0
+    entrypoint: ["/bin/sh", "/opt/with-secrets.sh"]
+    command: ["./web/entrypoint.sh", "node", "./web/server.js", "--keepAliveTimeout", "110000"]
+    environment:
+      <<: *langfuse-env
+      HOSTNAME: 0.0.0.0 # Next.js binds to $HOSTNAME, the container name by default; the healthcheck uses loopback
+      LANGFUSE_INIT_ORG_ID: ${PROJECT:-acme}
+      LANGFUSE_INIT_ORG_NAME: ${PROJECT:-acme}
+      LANGFUSE_INIT_PROJECT_ID: ai-rag
+      LANGFUSE_INIT_PROJECT_NAME: ai-rag
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_ADMIN_EMAIL:-admin@example.com}
+      LANGFUSE_INIT_USER_NAME: admin
+    volumes:
+      - ./langfuse/with-secrets.sh:/opt/with-secrets.sh:ro
+    secrets: &langfuse-secrets
+      - langfuse_db_password
+      - langfuse_salt
+      - langfuse_encryption_key
+      - clickhouse_password
+      - valkey_password
+      - s3_access_key
+      - s3_secret_key
+      - langfuse_nextauth_secret
+      - langfuse_public_key
+      - langfuse_secret_key
+      - langfuse_admin_password
+    ports:
+      - "127.0.0.1:${LANGFUSE_PORT:-3000}:3000"
+    cap_drop: [ALL]
+    networks: [edge, data, telemetry]
+    depends_on: &langfuse-depends
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      s3-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/public/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    deploy:
+      resources:
+        limits: { cpus: "2.0", memory: 2G }
+
+  langfuse-worker:
+    <<: *hardening
+    profiles: [tracing]
+    image: langfuse/langfuse-worker:4.84.0
+    entrypoint: ["/bin/sh", "/opt/with-secrets.sh"]
+    command: ["./worker/entrypoint.sh", "node", "worker/dist/index.js"]
+    environment: *langfuse-env
+    volumes:
+      - ./langfuse/with-secrets.sh:/opt/with-secrets.sh:ro
+    secrets: # the worker needs neither the web session secret nor the bootstrap keys
+      - langfuse_db_password
+      - langfuse_salt
+      - langfuse_encryption_key
+      - clickhouse_password
+      - valkey_password
+      - s3_access_key
+      - s3_secret_key
+    cap_drop: [ALL]
+    networks: [data, telemetry]
+    depends_on: *langfuse-depends
+    deploy:
+      resources:
+        limits: { cpus: "2.0", memory: 2G }
+
+  clickhouse:
+    <<: *hardening
+    profiles: [tracing]
+    image: clickhouse/clickhouse-server:26.3.70.5-alpine
+    user: "101:101"
+    entrypoint: ["/bin/sh", "-c"]
+    command: ['export CLICKHOUSE_PASSWORD="$$(cat /run/secrets/clickhouse_password)"; exec /entrypoint.sh']
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: clickhouse
+    secrets:
+      - clickhouse_password
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - clickhouse-logs:/var/log/clickhouse-server
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    cap_drop: [ALL]
+    networks: [telemetry]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8123/ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy:
+      resources:
+        limits: { cpus: "2.0", memory: 3G }
+
+  valkey:
+    <<: *hardening
+    profiles: [tracing]
+    image: valkey/valkey:8-alpine
+    # Langfuse's queue: persistence on, no eviction (BullMQ requirement). Password from a secret.
+    command: ["sh", "-c", 'exec valkey-server --requirepass "$$(cat /run/secrets/valkey_password)" --appendonly yes --maxmemory-policy noeviction']
+    user: valkey
+    secrets:
+      - valkey_password
+    volumes:
+      - valkey-data:/data
+    cap_drop: [ALL]
+    networks: [telemetry]
+    healthcheck:
+      test: ["CMD-SHELL", 'valkey-cli -a "$$(cat /run/secrets/valkey_password)" --no-auth-warning ping | grep -q PONG']
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 512M }
+
+  # S3-compatible store for Langfuse's event and media blobs (MinIO no longer publishes community images).
+  seaweedfs:
+    <<: *hardening
+    profiles: [tracing]
+    image: chrislusf/seaweedfs:4.55
+    command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.config=/run/secrets/s3_config.json"]
+    secrets:
+      - s3_config.json
+    volumes:
+      - seaweedfs-data:/data
+    networks: [telemetry]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9333/cluster/status"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 1G }
+
+  s3-init:
+    <<: *hardening
+    profiles: [tracing]
+    restart: "no"
+    image: chrislusf/seaweedfs:4.55
+    entrypoint: ["/bin/sh", "-c"]
+    # Idempotent: creates the bucket only when "s3.bucket.list" does not show it yet.
+    command:
+      - |
+        if echo 's3.bucket.list' | weed shell -master=seaweedfs:9333 | grep -qw langfuse; then echo "bucket langfuse exists"; exit 0; fi
+        echo 's3.bucket.create -name langfuse' | weed shell -master=seaweedfs:9333
+    networks: [telemetry]
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+
+networks:
+  edge: {} # published ports only (orchestrator, Langfuse UI)
+  egress: {} # model downloads (Ollama, vLLM)
+  data: # PostgreSQL
+    internal: true
+  models: # Ollama / vLLM API
+    internal: true
+  telemetry: # Langfuse and its stores
+    internal: true
+
+volumes:
+  postgres-data: {}
+  ollama-models: {}
+  hf-cache: {}
+  clickhouse-data: {}
+  clickhouse-logs: {}
+  valkey-data: {}
+  seaweedfs-data: {}
+
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password
+  db_ingest_password:
+    file: ./secrets/db_ingest_password
+  db_query_password:
+    file: ./secrets/db_query_password
+  otlp_headers:
+    file: ./secrets/otlp_headers
+  langfuse_db_password:
+    file: ./secrets/langfuse_db_password
+  langfuse_salt:
+    file: ./secrets/langfuse_salt
+  langfuse_encryption_key:
+    file: ./secrets/langfuse_encryption_key
+  langfuse_nextauth_secret:
+    file: ./secrets/langfuse_nextauth_secret
+  langfuse_public_key:
+    file: ./secrets/langfuse_public_key
+  langfuse_secret_key:
+    file: ./secrets/langfuse_secret_key
+  langfuse_admin_password:
+    file: ./secrets/langfuse_admin_password
+  clickhouse_password:
+    file: ./secrets/clickhouse_password
+  valkey_password:
+    file: ./secrets/valkey_password
+  s3_access_key:
+    file: ./secrets/s3_access_key
+  s3_secret_key:
+    file: ./secrets/s3_secret_key
+  s3_config.json:
+    file: ./secrets/s3_config.json

@@ -13,21 +13,21 @@
 | 07 | [Public API for third parties](public-api-platform/) | · | · | · | · |
 | 08 | [Modernising a legacy monolith](legacy-modernization/) | · | · | · | · |
 | | **Integration** | | | | |
-| 09 | [Queues and background jobs](background-jobs/) | · | · | · | · |
-| 10 | [Event-driven architecture](event-driven/) | · | · | · | · |
+| 09 | [Queues and background jobs](background-jobs/) | [📄](background-jobs/onprem/) | [✅](background-jobs/aws/) | [✅](background-jobs/azure/) | [✅](background-jobs/gcp/) |
+| 10 | [Event-driven architecture](event-driven/) | [📄](event-driven/onprem/) | [✅](event-driven/aws/) | [✅](event-driven/azure/) | [✅](event-driven/gcp/) |
 | 11 | [Durable orchestration and sagas](workflow-orchestration/) | · | · | · | · |
 | 12 | [Webhooks and resilient integrations](webhooks-integrations/) | · | · | · | · |
 | 13 | [Multichannel notifications](notifications/) | · | · | · | · |
 | 14 | [File exchange with partners and banks](b2b-file-transfer/) | · | · | · | · |
 | | **Data & IoT** | | | | |
-| 15 | [File upload and processing](file-processing/) | · | · | · | · |
+| 15 | [File upload and processing](file-processing/) | [📄](file-processing/onprem/) | [✅](file-processing/aws/) | [✅](file-processing/azure/) | [✅](file-processing/gcp/) |
 | 16 | [Data lakehouse on Iceberg](data-lakehouse/) | · | · | · | · |
 | 17 | [IoT telemetry at scale](iot-telemetry/) | · | · | · | · |
 | 18 | [Real-time analytics on streams](streaming-analytics/) | · | · | · | · |
 | 19 | [Video and image processing](media-processing/) | · | · | · | · |
 | 20 | [Search and catalogue](search/) | · | · | · | · |
 | | **AI** | | | | |
-| 21 | [Production AI with RAG](ai-rag/) | · | · | · | · |
+| 21 | [Production AI with RAG](ai-rag/) | [📄](ai-rag/onprem/) | [✅](ai-rag/aws/) | [✅](ai-rag/azure/) | [✅](ai-rag/gcp/) |
 | 22 | [Training and serving ML models](ml-serving/) | · | · | · | · |
 | | **Identity & security** | | | | |
 | 23 | [Identity and access: people, workloads and keyless CI](iam-keyless-ci/) | · | [✅](iam-keyless-ci/aws/) | [✅](iam-keyless-ci/azure/) | [✅](iam-keyless-ci/gcp/) |

@@ -1,0 +1,6 @@
+openai>=1.60,<4
+azure-identity>=1.19,<2
+azure-search-documents>=11.5,<13
+azure-storage-blob>=12.24,<13
+azure-storage-queue>=12.12,<13
+azure-monitor-opentelemetry>=1.6,<2

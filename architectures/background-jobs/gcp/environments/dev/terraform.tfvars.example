@@ -1,0 +1,7 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+gcp_project_id = "acme-jobs-REPLACE"
+# region              = "europe-west1"
+# project             = "acme"
+# repository          = "github-com-acme-background-jobs"
+# alert_email         = "oncall@example.com"
+# api_invoker_members = ["serviceAccount:frontend@acme-jobs-REPLACE.iam.gserviceaccount.com"]

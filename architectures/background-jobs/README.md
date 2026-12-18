@@ -49,10 +49,10 @@ flowchart LR
 
 | Platform | Folder | Status |
 |---|---|---|
-| On-premises | — | `docs` |
-| AWS | — | `docs` |
-| Azure | — | `docs` |
-| Google Cloud | — | `docs` |
+| On-premises | [`onprem/`](onprem/) | `manifests` |
+| AWS | [`aws/`](aws/) | `validated` |
+| Azure | [`azure/`](azure/) | `validated` |
+| Google Cloud | [`gcp/`](gcp/) | `validated` |
 
 Status labels are defined in [docs/conventions.md](../../docs/conventions.md#status-labels).
 
@@ -159,7 +159,7 @@ RabbitMQ as the queue with its dead-letter exchange, workers on Kubernetes scale
 - Use quorum queues: they replicate messages and enforce a delivery limit, so a poison message ends up in the DLX instead of being requeued forever.
 - KEDA reads the queue length and scales the `Deployment` (or launches `Job`s), down to zero.
 - On the `CronJob`, `concurrencyPolicy: Forbid` prevents overlaps and `startingDeadlineSeconds` decides what happens to missed runs.
-- RabbitMQ has no built-in delayed retry: build it with TTL wait queues that dead-letter back to the original queue, or with the delayed message plugin.
+- On RabbitMQ use quorum queues with `delivery-limit` and a dead-letter exchange; 4.x versions retry with increasing delay in the broker itself. Watch out: since 4.3, `nack` with requeue does not count towards the delivery limit; use `basic.reject` or the message can loop forever.
 - The cost is running the RabbitMQ cluster (replicas, disks, upgrades) and node capacity for peaks.
 
 ### AWS

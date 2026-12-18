@@ -1,0 +1,207 @@
+# Background jobs on a single host: API (producer) and scheduler → RabbitMQ quorum queue "jobs"
+# (dead-letter to "jobs.dlq" after N failed deliveries) → workers → results volume + PostgreSQL job status.
+# Secrets are files under ./secrets (git-ignored); run secrets/generate.sh first.
+#   cp .env.example .env && ./secrets/generate.sh && docker compose up -d --build --wait
+name: ${PROJECT:-acme}-background-jobs
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: local
+    options:
+      max-size: 10m
+      max-file: "5"
+
+# One image for API, worker and scheduler; built once from ./app.
+x-app: &app
+  <<: *hardening
+  image: ${APP_IMAGE:-acme/background-jobs-app:local}
+  build: ./app
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop: [ALL]
+
+x-amqp: &amqp
+  AMQP_HOST: rabbitmq
+  AMQP_VHOST: jobs
+
+services:
+  api:
+    <<: *app
+    command: ["serve"]
+    ports:
+      - "127.0.0.1:${API_PORT:-8080}:8080" # loopback only: put your reverse proxy (see web-app/onprem) in front
+    environment:
+      <<: *amqp
+      AMQP_USER: producer
+      AMQP_PASSWORD_FILE: /run/secrets/rabbitmq_producer_password
+      DB_HOST: postgres
+      DB_NAME: jobs
+      DB_USER: api
+      DB_PASSWORD_FILE: /run/secrets/db_api_password
+    secrets:
+      - rabbitmq_producer_password
+      - db_api_password
+    volumes:
+      - results:/results:ro # serves GET /jobs/<id>/result
+    networks: [edge, backend]
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "/app/app.py", "healthcheck", "api"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }
+
+  worker:
+    <<: *app
+    command: ["work"]
+    environment:
+      <<: *amqp
+      AMQP_USER: worker
+      AMQP_PASSWORD_FILE: /run/secrets/rabbitmq_worker_password
+      DB_HOST: postgres
+      DB_NAME: jobs
+      DB_USER: worker
+      DB_PASSWORD_FILE: /run/secrets/db_worker_password
+    secrets:
+      - rabbitmq_worker_password
+      - db_worker_password
+    volumes:
+      - results:/results
+    networks: [backend] # no route out; attach it to "edge" too if jobs call external APIs
+    stop_grace_period: 2m # SIGTERM: finish the job in hand, then exit
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "/app/app.py", "healthcheck", "worker"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      replicas: ${WORKER_REPLICAS:-2} # scale by hand: docker compose up -d --scale worker=N
+      resources:
+        limits: { cpus: "1.0", memory: 512M }
+
+  scheduler:
+    <<: *app
+    # Exactly one replica: two schedulers would enqueue every periodic job twice.
+    # Metrics on :9746 (backend network only, no published port) for the ScheduledJobFailed alert.
+    entrypoint: ["supercronic", "-passthrough-logs", "-prometheus-listen-address", "0.0.0.0:9746", "/app/crontab"]
+    command: []
+    environment:
+      <<: *amqp
+      AMQP_USER: scheduler
+      AMQP_PASSWORD_FILE: /run/secrets/rabbitmq_scheduler_password
+    secrets:
+      - rabbitmq_scheduler_password
+    volumes:
+      - ./scheduler/crontab:/app/crontab:ro
+    networks: [backend]
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "/app/app.py", "healthcheck", "scheduler"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      replicas: 1
+      resources:
+        limits: { cpus: "0.25", memory: 128M }
+
+  rabbitmq:
+    <<: *hardening
+    image: rabbitmq:4.4-alpine
+    hostname: rabbitmq # the node name (rabbit@rabbitmq) names the data directory: keep it stable
+    user: rabbitmq
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 } # one file handle per connection and queue segment
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/30-background-jobs.conf:ro
+      - ./rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+    secrets:
+      - rabbitmq_definitions # topology, policies, users (password hashes) and permissions
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/log/rabbitmq
+    cap_drop: [ALL]
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_local_alarms"]
+      interval: 30s
+      timeout: 30s
+      retries: 3
+      start_period: 60s
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 1G }
+
+  postgres:
+    <<: *hardening
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_DB: postgres
+    secrets:
+      - postgres_password
+      - db_api_password
+      - db_worker_password
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro # runs once, on an empty volume
+    shm_size: 256m
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d jobs"] # TCP: not ready during initdb
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 1G }
+
+networks:
+  edge: {}
+  backend:
+    internal: true # no route to the internet; only services attached here reach the broker and the database
+
+volumes:
+  rabbitmq-data: {}
+  postgres-data: {}
+  results: {} # job output; see README for an S3-compatible store (Garage, Ceph RGW) instead
+
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password
+  db_api_password:
+    file: ./secrets/db_api_password
+  db_worker_password:
+    file: ./secrets/db_worker_password
+  rabbitmq_producer_password:
+    file: ./secrets/rabbitmq_producer_password
+  rabbitmq_scheduler_password:
+    file: ./secrets/rabbitmq_scheduler_password
+  rabbitmq_worker_password:
+    file: ./secrets/rabbitmq_worker_password
+  rabbitmq_definitions:
+    file: ./secrets/rabbitmq_definitions

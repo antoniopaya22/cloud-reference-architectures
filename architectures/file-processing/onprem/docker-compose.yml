@@ -1,0 +1,262 @@
+# File upload and processing on a single host: Caddy (TLS) → API that signs upload URLs → Garage (S3) ←
+# worker that scans with clamd and only then runs Tesseract → PostgreSQL (status, results and the job queue).
+# Secrets are files under ./secrets (git-ignored); run secrets/generate.sh first.
+#   cp .env.example .env && ./secrets/generate.sh && docker compose up -d --build --wait
+name: ${PROJECT:-acme}-file-processing
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: local
+    options:
+      max-size: 10m
+      max-file: "5"
+
+services:
+  proxy:
+    <<: *hardening
+    image: caddy:2.10-alpine
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp" # HTTP/3
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@example.com}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data # certificates and ACME account: keep it
+      - caddy-config:/config
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    networks: [edge]
+    depends_on:
+      api:
+        condition: service_healthy
+      garage:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }
+
+  # Issues presigned PUT URLs and reports status. Its S3 key can only write to `incoming`.
+  api:
+    <<: *hardening
+    build: ./api
+    image: ${PROJECT:-acme}-file-api:local
+    environment:
+      DB_HOST: postgres
+      DB_NAME: files
+      DB_USER: api
+      DB_PASSWORD_FILE: /run/secrets/db_api_password
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL:-https://s3.localhost}
+      S3_REGION: garage
+      S3_KEY_FILE: /run/secrets/s3_api_key
+      INCOMING_BUCKET: incoming
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
+      UPLOAD_URL_TTL_SECONDS: ${UPLOAD_URL_TTL_SECONDS:-300}
+      PENDING_TTL_HOURS: ${PENDING_TTL_HOURS:-24}
+      IDENTITY_HEADER: ${IDENTITY_HEADER:-} # set only behind an authenticating proxy (see Caddyfile)
+    secrets: [db_api_password, s3_api_key]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    networks: [edge, backend]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      garage-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(urllib.request.urlopen('http://127.0.0.1:8080/healthz').status != 204)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 256M }
+
+  # Claims confirmed uploads from PostgreSQL (SKIP LOCKED), scans them with clamd and runs OCR on clean files only.
+  # No route to the internet: it only talks to Garage, clamd and PostgreSQL.
+  worker:
+    <<: *hardening
+    build: ./worker
+    image: ${PROJECT:-acme}-file-worker:local
+    environment:
+      DB_HOST: postgres
+      DB_NAME: files
+      DB_USER: worker
+      DB_PASSWORD_FILE: /run/secrets/db_worker_password
+      S3_ENDPOINT: http://garage:3900
+      S3_REGION: garage
+      S3_KEY_FILE: /run/secrets/s3_worker_key
+      INCOMING_BUCKET: incoming
+      CLEAN_BUCKET: clean
+      QUARANTINE_BUCKET: quarantine
+      CLAMD_HOST: clamav
+      CLAMD_PORT: "3310"
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
+      OCR_LANG: ${OCR_LANG:-eng}
+      OCR_MAX_PAGES: ${OCR_MAX_PAGES:-20}
+    secrets: [db_worker_password, s3_worker_key]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    networks: [backend]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      clamav:
+        condition: service_healthy
+      garage-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(time.time() - os.path.getmtime('/tmp/heartbeat') > 120)"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+    deploy:
+      replicas: ${WORKER_REPLICAS:-1} # SKIP LOCKED lets several workers share the queue
+      resources:
+        limits: { cpus: "2.0", memory: 1G }
+
+  # S3-compatible object store: presigned URLs, CopyObject, lifecycle and CORS; no bucket notifications.
+  garage:
+    <<: *hardening
+    image: dxflrs/garage:v2.5.0
+    command: ["/garage", "server", "--single-node"] # lays out this node on first start
+    environment:
+      # Compose secrets are bind mounts that keep the host file mode (0644 so non-root services can read them);
+      # the secrets directory itself is 0700. Garage would otherwise refuse world-readable secret files.
+      GARAGE_ALLOW_WORLD_READABLE_SECRETS: "true"
+    volumes:
+      - ./garage/garage.toml:/etc/garage.toml:ro
+      - garage-meta:/var/lib/garage/meta
+      - garage-data:/var/lib/garage/data
+    secrets: [garage_rpc_secret, garage_admin_token, garage_metrics_token]
+    read_only: true
+    cap_drop: [ALL]
+    networks: [edge, backend]
+    healthcheck:
+      test: ["CMD", "/garage", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M }
+
+  # One-shot: buckets, the API and worker keys with their permissions, lifecycle rules and CORS.
+  garage-init:
+    build: ./api # reuses the API image (Python, boto3)
+    image: ${PROJECT:-acme}-file-api:local
+    restart: "no"
+    command: ["python", "/bootstrap/bootstrap.py"]
+    environment:
+      GARAGE_ADMIN_URL: http://garage:3903
+      GARAGE_ADMIN_TOKEN_FILE: /run/secrets/garage_admin_token
+      S3_ENDPOINT: http://garage:3900
+      S3_REGION: garage
+      INCOMING_RETENTION_DAYS: ${INCOMING_RETENTION_DAYS:-3}
+      QUARANTINE_RETENTION_DAYS: ${QUARANTINE_RETENTION_DAYS:-30}
+      CLEAN_RETENTION_DAYS: ${CLEAN_RETENTION_DAYS:-0} # 0 keeps clean originals
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+    volumes:
+      - ./garage/bootstrap.py:/bootstrap/bootstrap.py:ro
+    secrets: [garage_admin_token, s3_api_key, s3_worker_key]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    networks: [backend]
+    depends_on:
+      garage:
+        condition: service_healthy
+
+  clamav:
+    <<: *hardening
+    image: clamav/clamav:1.5
+    environment:
+      CLAMD_CONF_StreamMaxLength: ${CLAMD_STREAM_MAX:-30M} # above MAX_UPLOAD_MB, or big files come back as errors
+      CLAMD_CONF_MaxFileSize: ${CLAMD_STREAM_MAX:-30M}
+      CLAMD_CONF_MaxScanSize: 100M
+      CLAMD_CONF_ConcurrentDatabaseReload: "no" # halves peak memory on signature reloads; scans pause briefly
+      FRESHCLAM_CHECKS: "12"
+      # Point freshclam at your own mirror instead of the public CDN (see README):
+      # FRESHCLAM_CONF_PrivateMirror: http://clamav-mirror.example.com
+    volumes:
+      - clamav-db:/var/lib/clamav # signatures survive restarts; first start copies the ones in the image
+    # The image's init runs as root to fix volume ownership, then clamd and freshclam drop to the clamav user.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    networks: [backend, updates]
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 5m # first start may download signatures
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 2G }
+
+  postgres:
+    <<: *hardening
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_DB: postgres
+    secrets: [postgres_password, db_api_password, db_worker_password]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro # runs once, on an empty volume
+    shm_size: 256m
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d files"] # TCP: not ready during initdb
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 1G }
+
+networks:
+  edge: {}
+  backend:
+    internal: true # no route to the internet: data stores, the worker and clamd
+  updates: {} # only clamav, for freshclam
+
+volumes:
+  caddy-data: {}
+  caddy-config: {}
+  garage-meta: {}
+  garage-data: {}
+  clamav-db: {}
+  postgres-data: {}
+
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password
+  db_api_password:
+    file: ./secrets/db_api_password
+  db_worker_password:
+    file: ./secrets/db_worker_password
+  garage_rpc_secret:
+    file: ./secrets/garage_rpc_secret
+  garage_admin_token:
+    file: ./secrets/garage_admin_token
+  garage_metrics_token:
+    file: ./secrets/garage_metrics_token
+  s3_api_key:
+    file: ./secrets/s3_api_key
+  s3_worker_key:
+    file: ./secrets/s3_worker_key

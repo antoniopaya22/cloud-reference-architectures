@@ -1,0 +1,57 @@
+# Prometheus alerting rules for the background-jobs stack.
+# Scrape targets (from a Prometheus attached to the stack's "backend" network, see README):
+#   rabbitmq:15692/metrics   rabbitmq_prometheus, per-queue series (prometheus.return_per_object_metrics = true)
+#   scheduler:9746/metrics   supercronic
+# RabbitMQ does not export the age of the oldest message; JobsQueueNotDraining is the closest signal.
+groups:
+  - name: background-jobs
+    rules:
+      - alert: JobsDeadLettered
+        expr: rabbitmq_queue_messages{vhost="jobs", queue="jobs.dlq"} > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} job(s) in jobs.dlq"
+          description: "Jobs exhausted their retries. Inspect them, fix the cause, then replay them (README, Deploy)."
+
+      - alert: JobsBacklogHigh
+        expr: rabbitmq_queue_messages_ready{vhost="jobs", queue="jobs"} > 500
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} jobs waiting for a worker"
+          description: "Workers are not keeping up: add replicas (docker compose up -d --scale worker=N) or check for a slow dependency."
+
+      - alert: JobsQueueNotDraining
+        expr: min_over_time(rabbitmq_queue_messages_ready{vhost="jobs", queue="jobs"}[30m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "The jobs queue has not been empty for 30 minutes"
+          description: "Some jobs have waited up to 30 minutes. RabbitMQ has no oldest-message-age metric; this is the proxy."
+
+      - alert: JobsNoConsumers
+        expr: rabbitmq_queue_consumers{vhost="jobs", queue="jobs"} == 0 and rabbitmq_queue_messages{vhost="jobs", queue="jobs"} > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Jobs are queued and no worker is consuming"
+
+      - alert: RabbitMQResourceAlarm
+        expr: rabbitmq_alarms_free_disk_space_watermark == 1 or rabbitmq_alarms_memory_used_watermark == 1
+        labels:
+          severity: critical
+        annotations:
+          summary: "RabbitMQ blocked publishers (disk or memory alarm)"
+          description: "The API answers 503 until the alarm clears."
+
+      - alert: ScheduledJobFailed
+        expr: increase(supercronic_executions[1h]) - increase(supercronic_successful_executions[1h]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Scheduler could not enqueue {{ $labels.command }}"
+          description: "The periodic job was not enqueued (broker down or refused it). Run it by hand: docker compose exec scheduler python /app/app.py enqueue <type>."

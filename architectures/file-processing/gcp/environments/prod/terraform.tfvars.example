@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+gcp_project_id       = "acme-files-REPLACE"
+scanner_image        = "europe-west1-docker.pkg.dev/acme-files-REPLACE/acme-prod-file-processing/malware-scanner@sha256:REPLACE"
+api_invokers         = ["serviceAccount:frontend@acme-files-REPLACE.iam.gserviceaccount.com"]
+cors_allowed_origins = ["https://app.example.com"]
+alert_email          = "alerts@example.com"
+# region               = "europe-west1"
+# documentai_location  = "eu"
+# project              = "acme"
+# repository           = "github-com-acme-file-processing"

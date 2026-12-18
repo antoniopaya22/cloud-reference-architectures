@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "title": "order.created v1",
+  "description": "Envelope written to the outbox by the orders service and published as the EventBridge detail. Add optional fields freely; anything else is a new version.",
+  "type": "object",
+  "required": ["id", "type", "version", "source", "occurred_at", "key", "data"],
+  "properties": {
+    "id": { "type": "string", "format": "uuid", "description": "Event ID from the outbox. Consumers deduplicate on it." },
+    "type": { "type": "string", "enum": ["order.created"] },
+    "version": { "type": "integer", "enum": [1] },
+    "source": { "type": "string", "enum": ["orders"] },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "key": { "type": "string", "description": "Order ID: the per-entity ordering key." },
+    "data": {
+      "type": "object",
+      "required": ["order_id", "customer_id", "amount_cents", "currency"],
+      "properties": {
+        "order_id": { "type": "string", "format": "uuid" },
+        "customer_id": { "type": "string" },
+        "amount_cents": { "type": "integer", "minimum": 0 },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$" }
+      }
+    }
+  }
+}

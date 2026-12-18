@@ -1,0 +1,47 @@
+# DOMAIN=localhost (default) → certificates from Caddy's internal CA (trust it or accept the warning).
+# A public DNS name pointing at this host (and s3.<name>) → Let's Encrypt / ZeroSSL certificates.
+{
+	email {$ACME_EMAIL}
+}
+
+(headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}
+
+# The API: issues upload URLs and reports status. It never receives file bytes, so bodies are tiny.
+{$DOMAIN} {
+	import headers
+	encode zstd gzip
+
+	request_body {
+		max_size 16KB
+	}
+
+	# Clients must not be able to pick their tenant. Remove the identity header here; to use it, put an
+	# authenticating proxy (oauth2-proxy, Authelia …) in front with forward_auth, copy its user header,
+	# and set IDENTITY_HEADER for the API.
+	request_header -X-Auth-Request-User
+	# forward_auth oauth2-proxy:4180 {
+	# 	uri /oauth2/auth
+	# 	copy_headers X-Auth-Request-User
+	# }
+
+	reverse_proxy api:8080
+}
+
+# Garage's S3 endpoint, where browsers PUT with the presigned URL. The signature covers the Host header,
+# so this host name (and port) must match S3_PUBLIC_URL; Caddy forwards Host unchanged.
+s3.{$DOMAIN} {
+	import headers
+
+	request_body {
+		max_size {$MAX_UPLOAD_MB}MB
+	}
+
+	reverse_proxy garage:3900
+}

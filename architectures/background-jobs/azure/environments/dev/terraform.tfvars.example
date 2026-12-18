@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+subscription_id = "00000000-0000-0000-0000-000000000000"
+app_image       = "acmejobs.azurecr.io/background-jobs:0.1.0"
+# acr_id        = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/acme-shared/providers/Microsoft.ContainerRegistry/registries/acmejobs"
+# alert_email   = "oncall@example.com"
+# location      = "westeurope"
+# project       = "acme"
+# repository    = "github.com/acme/background-jobs"

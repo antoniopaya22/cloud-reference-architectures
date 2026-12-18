@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+subscription_id = "00000000-0000-0000-0000-000000000000"
+# location             = "westeurope"
+# project              = "acme"
+# repository           = "github.com/acme/file-processing"
+# cors_allowed_origins = ["https://app.example.com"]
+# api_auth_client_id   = "00000000-0000-0000-0000-000000000000"
+# alert_email          = "oncall@example.com"

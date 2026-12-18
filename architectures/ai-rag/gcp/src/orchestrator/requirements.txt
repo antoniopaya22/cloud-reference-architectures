@@ -1,0 +1,7 @@
+fastapi>=0.115
+uvicorn>=0.32
+google-genai>=1.20
+google-cloud-modelarmor>=0.2
+cloud-sql-python-connector[pg8000]>=1.18
+opentelemetry-sdk>=1.30
+opentelemetry-exporter-gcp-trace>=1.9
