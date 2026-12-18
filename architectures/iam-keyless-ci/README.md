@@ -40,6 +40,41 @@ flowchart LR
 - There is a tested emergency access path that does not depend on the IdP, and using it raises an alert.
 - Every action on resources lands in an audit log that workload administrators cannot delete.
 
+## Exercise: decide before you read on
+
+**Two CI jobs, one identity each: which one may apply a change?**
+
+A pull request runs `terraform plan` and posts the diff. After review and merge, a second job on `main` runs `terraform apply`. Both get cloud credentials from GitHub's OIDC token; no keys are stored anywhere.
+
+1. The plan job: which token claims must the cloud check, and what may it write?
+2. The apply job: which claims, and what stops it from widening its own permissions?
+3. Which evidence would you ask for before approving the design?
+
+Write down your answer, then open it.
+
+<details>
+<summary>Show the answer</summary>
+
+- **Plan** trusts only `pull_request` tokens of this repository, checked by immutable owner and repository IDs, and only the plan workflow file. It reads the cloud and may write state lock files, nothing else.
+- **Apply** trusts only the protected `production` environment, from `apply.yml` on `main`. The environment requires reviewers and deploys from `main` only.
+- **Apply cannot widen itself.** A boundary denies changes to the CI identities and to their trust, and the bootstrap stack that creates them stays out of CI's reach.
+- **Evidence:** offline tests that assert each of these conditions, and a named reviewer for every change to the bootstrap stack.
+
+How each platform enforces it:
+
+- **On-premises.** OpenBao's `jwt` auth method checks the same claims through `bound_claims` (repository, branch, environment) on one role per job.
+- **AWS.** The role's trust policy checks `sub`, `job_workflow_ref` and `repository_id`; a permissions boundary boxes in apply and every role it creates.
+- **Azure.** In this stack the federated credential matches the subject string only. The branch and the reviewers come from the GitHub environment's protection rules, and a lock stops anyone adding new federated credentials.
+- **Google Cloud.** One CEL attribute condition on the provider checks repository, owner, event, branch and workflow, and maps each token to a CI role; tokens that map to none are refused.
+
+A test you can inspect: [aws/stack/tests/stack.tftest.hcl · apply_role_is_bound_to_branch_environment_and_workflow](https://github.com/antoniopaya22/cloud-reference-architectures/blob/main/architectures/iam-keyless-ci/aws/stack/tests/stack.tftest.hcl#L69-L88)
+
+What these tests cannot answer: The mocks prove that the trust policy says the right thing. They cannot prove that GitHub issues the claims you expect for your repository (after a rename or a transfer, or with a customised subject claim), or that the environment's protection rules are switched on. Only a real token exchange answers that.
+
+</details>
+
+Taking this to a design review? Use the [one-page review sheet](https://antoniopaya22.github.io/en/architecture/iam-keyless-ci/review/): decision, alternatives, when to switch, evidence and date.
+
 ## Services by platform
 
 | Piece | On-premises | AWS | Azure | Google Cloud |
