@@ -1,18 +1,28 @@
 # Cloud reference architectures
 
-Recurring architecture problems, each solved four ways: **on-premises** with open source, **AWS**, **Azure** and
-**Google Cloud**. Every case has a design write-up and, where marked, Terraform you can copy into your own
-repository and adapt.
+Compare the same design decision across **AWS**, **Azure**, **Google Cloud** and **on-premises** with open source.
+There are 32 cases. Eight have Terraform for the three clouds; check which ones, and how they were tested, before
+you copy anything.
 
-- **Browse the cases:** [architectures/](architectures/) · interactive version with a platform switcher at
-  <https://antoniopaya22.github.io/en/architecture/>
-- **Read the rules every stack follows:** [docs/conventions.md](docs/conventions.md)
-- **Read the guides first if you are choosing a platform:**
-  [Docker, Kubernetes or serverless](docs/guides/deployment-models.md) ·
-  [scaling building blocks](docs/guides/scaling-building-blocks.md) ·
-  [cutting cloud costs](docs/guides/cost-optimization.md)
-- **Start here if you deploy with CI:** [architectures/iam-keyless-ci](architectures/iam-keyless-ci/) creates the
-  state storage and the keyless CI identities the other stacks expect.
+Start from a question:
+
+- **Reviewing a deployment pipeline?** [Which identity should be allowed to apply a change?](https://antoniopaya22.github.io/en/architecture/iam-keyless-ci/)
+- **Designing an AI assistant?** [What happens when a document permission changes?](https://antoniopaya22.github.io/en/architecture/ai-rag/)
+- **Shipping to a disconnected site?** [What must travel with an offline upgrade?](https://antoniopaya22.github.io/en/architecture/airgapped-onprem/)
+
+[Compare all designs](https://antoniopaya22.github.io/en/architecture/) ·
+[Check implementation status](architectures/README.md) ·
+[Read the testing conventions](docs/conventions.md) ·
+[Choose Docker, Kubernetes or serverless](docs/guides/deployment-models.md) ·
+[Scaling building blocks](docs/guides/scaling-building-blocks.md) ·
+[Cutting cloud costs](docs/guides/cost-optimization.md)
+
+> **What "validated" means here.** Terraform checks run offline with mock providers. A *validated* stack has passed
+> those checks; it has not necessarily been applied to a real account. Each case says whether a live deployment
+> exists. See [How the code is checked](#how-the-code-is-checked).
+
+If you deploy with CI, start with [architectures/iam-keyless-ci](architectures/iam-keyless-ci/): it creates the state
+storage and the keyless CI identities the other stacks expect.
 
 ## What a case contains
 
