@@ -18,7 +18,7 @@ max_attempts="${MAX_DELIVERY_ATTEMPTS:-5}"
 
 [ "${TARGET_URL:-}" = "http://mock-target:8081/events" ] \
   || { echo "set COMPOSE_PROFILES=mock and TARGET_URL=http://mock-target:8081/events in .env" >&2; exit 1; }
-docker compose ps --status running --services | grep -qx mock-target \
+grep -qx mock-target <<<"$(docker compose ps --status running --services)" \
   || { echo "mock-target is not running (COMPOSE_PROFILES=mock docker compose up -d --wait)" >&2; exit 1; }
 
 # -k: Caddy's internal CA on localhost. --resolve: works without DNS.
