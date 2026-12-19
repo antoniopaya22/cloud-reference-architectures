@@ -48,10 +48,10 @@ flowchart LR
 
 | Platform | Folder | Status |
 |---|---|---|
-| On-premises | — | `docs` |
-| AWS | — | `docs` |
-| Azure | — | `docs` |
-| Google Cloud | — | `docs` |
+| On-premises | [`onprem/`](onprem/) | `manifests` |
+| AWS | [`aws/`](aws/) | `validated` |
+| Azure | [`azure/`](azure/) | `validated` |
+| Google Cloud | [`gcp/`](gcp/) | `validated` |
 
 Status labels are defined in [docs/conventions.md](../../docs/conventions.md#status-labels).
 
