@@ -1,0 +1,11 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+subscription_id = "00000000-0000-0000-0000-000000000000"
+# Your public IP (or the CI runner's egress range) so releases can be uploaded through the storage
+# firewall and the function code published.
+deployer_ip_ranges = ["203.0.113.10"]
+custom_domain      = "www.example.com"
+# dns_zone_id = "/subscriptions/…/resourceGroups/dns/providers/Microsoft.Network/dnszones/example.com"
+# location    = "westeurope"
+# project     = "acme"
+# repository  = "github.com/acme/static-site"
+# assets_path = "/_astro/"

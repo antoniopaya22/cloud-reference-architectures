@@ -1,0 +1,50 @@
+# DOMAIN=localhost (default) → certificate from Caddy's internal CA (trust it or accept the warning).
+# A public DNS name pointing at this host → Let's Encrypt / ZeroSSL certificate, renewed automatically.
+#
+#   /api/*      → forms container (16 KB bodies)
+#   /assets/*   → /srv/site/assets         hashed, shared by every release, a year, immutable
+#   everything  → /srv/site/current        symlink to releases/<id>; switched atomically by release.sh
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+		Content-Security-Policy "{$CONTENT_SECURITY_POLICY}"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	handle /api/* {
+		request_body {
+			max_size 16KB
+		}
+		reverse_proxy forms:8080
+	}
+
+	handle /assets/* {
+		root * /srv/site
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	# file_server serves index.html for directories and redirects /blog to /blog/.
+	handle {
+		root * /srv/site/current
+		header Cache-Control "no-cache"
+		file_server
+	}
+
+	# The release's own 404 page.
+	handle_errors 404 {
+		root * /srv/site/current
+		rewrite * /404.html
+		header Cache-Control "no-cache"
+		file_server
+	}
+}
