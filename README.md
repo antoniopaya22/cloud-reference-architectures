@@ -1,7 +1,7 @@
 # Cloud reference architectures
 
 Compare the same design decision across **AWS**, **Azure**, **Google Cloud** and **on-premises** with open source.
-There are 32 cases. Eight have Terraform for the three clouds; check which ones, and how they were tested, before
+There are 32 cases. Ten have Terraform for the three clouds; check which ones, and how they were tested, before
 you copy anything.
 
 Start from a question:
