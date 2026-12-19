@@ -29,24 +29,24 @@ for r in a b; do
   sed -i "s/data-release=\"example\"/data-release=\"$run-$r\"/" "$work/$r/index.html"
   ./release.sh publish "$work/$r" "$run-$r" >/dev/null
 done
-curl_ "$site/" | grep -q "data-release=\"$run-b\"" || fail "latest release not served"
+grep -q "data-release=\"$run-b\"" <<<"$(curl_ "$site/")" || fail "latest release not served"
 echo "ok   / serves release $run-b"
 
 [ "$(header / cache-control)" = "no-cache" ] || fail "pages must be revalidated"
 [ "$(header /assets/site.5d41402a.css cache-control)" = "public, max-age=31536000, immutable" ] || fail "assets must be immutable"
-header / strict-transport-security | grep -q "max-age=63072000" || fail "HSTS missing"
-header / content-security-policy | grep -q "default-src 'self'" || fail "CSP missing"
+grep -q "max-age=63072000" <<<"$(header / strict-transport-security)" || fail "HSTS missing"
+grep -q "default-src 'self'" <<<"$(header / content-security-policy)" || fail "CSP missing"
 [ -z "$(header / server)" ] || fail "Server header must be removed"
 echo "ok   cache and security headers"
 
 [ "$(code "$site/about")" = 308 ] || [ "$(code "$site/about")" = 301 ] || fail "/about must redirect to /about/"
 [ "$(code "$site/about/")" = 200 ] || fail "/about/ must serve about/index.html"
 [ "$(code "$site/missing-page/")" = 404 ] || fail "missing pages must be 404"
-curl_ "$site/missing-page/" | grep -q "Page not found" || fail "the release's 404 page must be served"
+grep -q "Page not found" <<<"$(curl_ "$site/missing-page/")" || fail "the release's 404 page must be served"
 echo "ok   /dir redirect, index.html and 404 page"
 
 ./release.sh rollback "$run-a" >/dev/null
-curl_ "$site/" | grep -q "data-release=\"$run-a\"" || fail "rollback not served"
+grep -q "data-release=\"$run-a\"" <<<"$(curl_ "$site/")" || fail "rollback not served"
 echo "ok   rollback to $run-a"
 
 # --- form ---------------------------------------------------------------------------------------

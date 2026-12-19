@@ -17,6 +17,9 @@ switch() {
   echo "live release: $1"
 }
 
+# Release ids, newest first (ids never contain spaces or newlines).
+by_age() { ls -1t releases 2>/dev/null; }
+
 case "${1:-}" in
   publish)
     src="$(cd "${2:?usage: release.sh publish <build-dir> [<id>]}" && pwd)"
@@ -41,14 +44,14 @@ case "${1:-}" in
     ;;
   list)
     current="$(live)"
-    for r in $(ls -1t releases 2>/dev/null); do
+    by_age | while read -r r; do
       if [ "$r" = "$current" ]; then echo "* $r"; else echo "  $r"; fi
     done
     ;;
   prune)
     keep="${2:?usage: release.sh prune <keep>}"
     current="$(live)"
-    ls -1t releases | tail -n +"$((keep + 1))" | while read -r r; do
+    by_age | tail -n +"$((keep + 1))" | while read -r r; do
       [ "$r" = "$current" ] || { rm -rf "releases/$r"; echo "deleted $r"; }
     done
     ;;
