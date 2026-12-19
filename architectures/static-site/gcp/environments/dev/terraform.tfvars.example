@@ -1,0 +1,7 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+gcp_project_id = "acme-site-dev-000000"
+# region      = "europe-west1"
+# project     = "acme"
+# repository  = "github-com-acme-static-site"
+# domain      = "dev.example.com"   # empty: plain HTTP on the load balancer IP
+# assets_path = "/_astro/"

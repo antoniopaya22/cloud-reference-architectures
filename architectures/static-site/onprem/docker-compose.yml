@@ -1,0 +1,79 @@
+# Static site on a single host: Caddy (TLS, files, cache headers) → site releases on disk, /api/* → forms.
+# The HMAC key is a file under ./secrets (git-ignored); run secrets/generate.sh. Publish with release.sh.
+#   cp .env.example .env && ./secrets/generate.sh && docker compose up -d --build --wait
+#   ./release.sh publish ./example-site
+name: ${PROJECT:-acme}-static-site
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: local
+    options:
+      max-size: 10m
+      max-file: "5"
+
+services:
+  proxy:
+    <<: *hardening
+    image: caddy:2.10-alpine
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp" # HTTP/3
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@example.com}
+      CONTENT_SECURITY_POLICY: ${CONTENT_SECURITY_POLICY:-default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./site:/srv/site:ro # assets/, releases/<id>/ and the "current" symlink, written by release.sh
+      - caddy-data:/data # certificates and ACME account: keep it
+      - caddy-config:/config
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    networks: [edge, forms]
+    depends_on:
+      forms:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 256M }
+
+  forms:
+    <<: *hardening
+    build: ./forms
+    image: ${PROJECT:-acme}-static-site-forms:local
+    environment:
+      CHALLENGE_MAX_NUMBER: ${CHALLENGE_MAX_NUMBER:-100000}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://localhost}
+      FORM_RATE_LIMIT_PER_MINUTE: ${FORM_RATE_LIMIT_PER_MINUTE:-20}
+      SUBMISSION_RETENTION_DAYS: ${SUBMISSION_RETENTION_DAYS:-90}
+    secrets:
+      - form_hmac_key
+    volumes:
+      - submissions:/data/submissions
+    read_only: true
+    cap_drop: [ALL]
+    networks: [forms]
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 128M }
+
+networks:
+  edge: {}
+  forms:
+    internal: true # the form needs no internet: only Caddy reaches it
+
+volumes:
+  caddy-data: {}
+  caddy-config: {}
+  submissions: {}
+
+secrets:
+  form_hmac_key:
+    file: ./secrets/form_hmac_key

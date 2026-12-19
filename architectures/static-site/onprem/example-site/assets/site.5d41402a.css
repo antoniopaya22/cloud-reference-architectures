@@ -1,0 +1,5 @@
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; color: #1b1b1b; }
+label { display: block; margin-top: 1rem; }
+input, textarea { width: 100%; padding: .4rem; font: inherit; }
+.hp { position: absolute; left: -10000px; }
+button { margin-top: 1rem; padding: .5rem 1rem; font: inherit; }

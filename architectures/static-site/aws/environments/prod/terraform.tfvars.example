@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+aws_account_id = "000000000000"
+# region                     = "eu-west-1"
+# project                    = "acme"
+# repository                 = "github.com/acme/static-site"
+aliases                    = ["www.example.com"]   # production serves its own domain
+cloudfront_certificate_arn = "arn:aws:acm:us-east-1:000000000000:certificate/00000000-0000-0000-0000-000000000000"
+# assets_path                = "/_astro/"
