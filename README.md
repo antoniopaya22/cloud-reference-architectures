@@ -60,6 +60,8 @@ These checks run without cloud credentials, so they cannot catch everything a re
 region availability, eventual consistency). Stacks are labelled **validated** until they have been applied end to
 end; see [ADR 0003](docs/adr/0003-offline-tests-with-mock-providers.md).
 
+[Read a Serverless API mock test without a cloud account](docs/start-here.md) for a concrete example.
+
 ## Principles
 
 - **No static credentials.** CI federates through OIDC; workloads use their platform identity.
