@@ -1,0 +1,9 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+subscription_id = "00000000-0000-0000-0000-000000000000"
+# webhook_providers              = ["stripe", "github"]
+# target_url                     = "https://erp.example.com/hooks"
+# alert_email                    = "oncall@example.com"
+# grant_deployer_secrets_officer = true
+# location                       = "westeurope"
+# project                        = "acme"
+# repository                     = "github.com/acme/webhooks-integrations"

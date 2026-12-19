@@ -1,0 +1,41 @@
+# Prometheus alerting rules for the webhooks-integrations stack.
+# Scrape target (from a Prometheus attached to the stack's "backend" network, see README):
+#   worker:9100/metrics   inbox rows and oldest age by status (from PostgreSQL), circuit breaker state
+# With WORKER_REPLICAS > 1 every replica reports the same inbox gauges: the rules use max().
+groups:
+  - name: webhooks-integrations
+    rules:
+      - alert: WebhooksDeadLettered
+        expr: max(webhooks_inbox_events{status="dead"}) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} webhook event(s) dead-lettered"
+          description: "Events exhausted their attempts or the third party refused them. Inspect last_error, fix the cause, then SELECT replay_dead() (README, Deploy)."
+
+      - alert: WebhooksBacklogOld
+        expr: max(webhooks_inbox_oldest_seconds{status="received"}) > 900
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The oldest waiting webhook event is {{ $value | humanizeDuration }} old"
+          description: "Workers are not keeping up, or the circuit breaker keeps the third party paused. Check the worker logs."
+
+      - alert: WebhooksCircuitOpen
+        expr: max(webhooks_breaker_open) == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Calls to the third-party API have been paused for 10 minutes"
+          description: "Events wait in the inbox without spending attempts; they resume when the third party answers again."
+
+      - alert: WebhooksWorkerDown
+        expr: absent(up{job="webhooks-worker"} == 1)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No webhooks worker is reachable: accepted events are not being processed"
