@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+gcp_project_id = "acme-hooks-prod-000000"
+# region            = "europe-west1"
+# project           = "acme"
+# repository        = "github-com-acme-webhooks-integrations"
+# webhook_providers = ["stripe", "github"]
+# target_url        = "https://erp.example.com/api/events"
+# alert_email       = "oncall@example.com"

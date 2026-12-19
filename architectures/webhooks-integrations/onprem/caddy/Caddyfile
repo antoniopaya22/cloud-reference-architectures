@@ -1,0 +1,37 @@
+# DOMAIN=localhost (default) → certificates from Caddy's internal CA (trust it or accept the warning).
+# A public DNS name pointing at this host → Let's Encrypt / ZeroSSL certificates.
+{
+	email {$ACME_EMAIL}
+}
+
+(headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+}
+
+# Only /webhooks/<provider> is published. The receiver enforces the exact limit (MAX_BODY_BYTES, 413);
+# Caddy stops anything far larger before it reaches the container.
+{$DOMAIN} {
+	import headers
+
+	request_body {
+		max_size 1MB
+	}
+
+	@webhooks {
+		method POST
+		path /webhooks/*
+	}
+	handle @webhooks {
+		reverse_proxy receiver:8080
+	}
+
+	# Add Coraza (WAF) or an IP allowlist of the provider's published ranges here if needed:
+	# @providers remote_ip 192.0.2.0/24
+	handle {
+		respond 404
+	}
+}
